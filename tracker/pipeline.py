@@ -21,10 +21,14 @@ def classify(title, abstract):
     hf = has(r"sky[ -]?wave|over[ -]the[ -]horizon radar|\bothr\b|maximum usable frequenc|\bhf (?:radio|propagation|communication|radar|channel|link)|shortwave radio|high.frequency radio")
     hf |= ion and has(r"\bhf\b|\bmuf\b|ray.tracing|magnetoionic|radio propagation|appleton.hartree")
     mimo = hf and has(r"\bmimo\b|multiple.input multiple.output|antenna array|spatial correlation|multipath|delay.doppler|polarimetric")
-    polar = has(r"aurora[l ]|polar cap|magnetosphere.ionosphere|magnetospheric convection|particle precipitation|field.aligned current")
+    polar = has(r"auroral |polar cap (?:potential|patch|absorption)|magnetosphere.ionosphere|magnetospheric convection|energetic particle precipitation|field.aligned current")
+    if not ion and has(r"exoplanet|jupiter|jovian|martian|saturn|brown dwarf|pulsar|solar corona"):
+        polar = False
     polar |= ion and has(r"polar|arctic|antarctic|high.latitude|substorm|geomagnetic")
     sci = has(r"physics.informed neural|deep.?onet|neural operator|differentiable ray tracing|\bpinns?\b")
     pred = has(r"time.series forecast|spatio.temporal (?:predict|forecast)|personalized federated learning|multi.source data fusion")
+    if has(r"martian|venusian|jovian|saturnian|exoplanet") and not has(r"earth.s ionosphere"):
+        ion = hf = mimo = polar = False
     flags = (hf, mimo, polar, ion, sci, pred)
     topics = [k for k, flag in zip(TOPICS, flags) if flag]
     if hf or (ion and (polar or has(r"predict|forecast|assimilati|fof2|hmf2"))):
