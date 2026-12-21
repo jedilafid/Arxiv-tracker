@@ -23,12 +23,13 @@ REFERENCES = ("20836333", "13851374", "21323488")
 
 
 def get(url):
-    for attempt in range(3):
+    attempts = 3 if "/dois?" in url else 1
+    for attempt in range(attempts):
         try:
-            with urlopen(Request(url, headers={"User-Agent": AGENT, "Accept": "application/json"}), timeout=25) as r:
+            with urlopen(Request(url, headers={"User-Agent": AGENT, "Accept": "application/json"}), timeout=25 if attempts > 1 else 12) as r:
                 return json.load(r)
         except (OSError, ValueError):
-            if attempt == 2:
+            if attempt + 1 == attempts:
                 raise
             time.sleep(3 * (attempt + 1))
 
@@ -78,7 +79,26 @@ def normalize(a):
                 url="https://doi.org/" + quote(doi, safe="/"), description=desc[:750], access="unknown", files=[])
 
 
+def science_access(doi, html):
+    for block in re.findall(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', html, re.S):
+        obj = json.loads(block)
+        if not isinstance(obj, dict) or str(obj.get("identifier", "")).lower() != "https://doi.org/" + doi:
+            continue
+        status = {"PUBLIC": "public", "EMBARGO": "embargoed", "REQUEST": "restricted"}.get(obj.get("conditionsOfAccess"))
+        if status:
+            return status
+    raise ValueError("ScienceDB access status unavailable")
+
+
 def verify(row, today):
+    if row["doi"].startswith("10.57760/sciencedb."):
+        target = get("https://api.datacite.org/dois/" + quote(row["doi"], safe="/"))["data"]["attributes"]["url"]
+        if not re.fullmatch(r"https://www\.scidb\.cn/detail\?dataSetId=[A-Za-z0-9-]+", target):
+            raise ValueError("Unrecognized ScienceDB record URL")
+        with urlopen(Request(target, headers={"User-Agent": AGENT}), timeout=15) as response:
+            status = science_access(row["doi"], response.read().decode("utf8"))
+        row.update(access=status, checked=today)
+        return
     match = re.fullmatch(r"10\.5281/zenodo\.(\d+)", row["doi"])
     if not match:
         return
@@ -101,11 +121,11 @@ def changes(old, row, first):
         return "首次收录"
     if old["doi"] != row["doi"] or (row["version"] and row["version"] != old["version"]):
         return "版本更新"
-    if row["access"] == "open" and old["access"] in ("embargoed", "restricted", "closed"):
+    if row["access"] in ("public", "open") and old["access"] in ("embargoed", "restricted", "closed"):
         return "转为开放"
-    if row["access"] == "open" and old["access"] == "unknown":
+    if row["access"] in ("public", "open") and old["access"] == "unknown":
         return "确认开放"
-    if old["access"] == "open" and row["access"] in ("restricted", "closed", "embargoed"):
+    if old["access"] in ("public", "open") and row["access"] in ("restricted", "closed", "embargoed"):
         return "访问受限"
     return ""
 
@@ -129,17 +149,22 @@ def refresh(previous, records, today, checker=verify):
     candidates = [r for r in items.values() if r["doi"].startswith("10.5281/zenodo.")]
     candidates.sort(key=lambda r: r["registered"], reverse=True)
     candidates.sort(key=lambda r: (r.get("checked", ""), r["doi"].split(".")[-1] not in REFERENCES))
+    science = [r for r in items.values() if r["doi"].startswith("10.57760/sciencedb.")]
+    science.sort(key=lambda r: (r["access"] != "embargoed", r.get("checked", "")))
     errors = 0
-    for row in candidates[:16]:
+    failed = {"science": 0, "zenodo": 0}
+    for row in science[:8] + candidates[:16]:
+        source = "science" if row["doi"].startswith("10.57760/") else "zenodo"
+        if failed[source] >= 3:
+            continue
         if row.get("checked") == today:
             continue
         try:
             checker(row, today)
         except (OSError, ValueError, KeyError) as exc:
-            print("Access check deferred", row["doi"], type(exc).__name__)
+            print("::warning::Access check deferred", row["doi"], type(exc).__name__, flush=True)
             errors += 1
-            if errors == 3:
-                break
+            failed[source] += 1
         if checker is verify:
             time.sleep(1.2)
     for key, row in items.items():
@@ -158,11 +183,11 @@ def publish(catalog):
     feed = [r for r in rows if r["observed"] >= since and (r["event"] != "历史收录" or r["issued"] >= since)]
     cards = []
     for r in rows:
-        status = {"open": "已核实开放", "restricted": "限制访问", "closed": "未开放",
+        status = {"public": "原站标为公开", "open": "已核实开放", "restricted": "限制访问", "closed": "未开放",
                   "embargoed": "有延迟开放期"}.get(r["access"], "开放状态待核实")
         info = " · ".join([r["issued"] or "发布日期待核实", status, *r["tags"]])
         details = " · ".join(filter(None, [r["source"], r["version"], r["license"], r["doi"]]))
-        cards.append(f'<article data-open="{int(r["access"] == "open")}"><small>{escape(info)}</small>'
+        cards.append(f'<article data-open="{int(r["access"] in ("open", "public"))}"><small>{escape(info)}</small>'
                      f'<h2><a href="{escape(r["url"])}">{escape(r["title"])}</a></h2>'
                      f'<p>{escape(details)}</p><small>{escape(r["observed"] + " " + r["event"])}'
                      f' · 访问核查日期 {escape(r.get("checked", "待核实"))}</small>'
@@ -172,8 +197,8 @@ def publish(catalog):
 <title>短波与电离层数据目录</title><style>body{max-width:960px;margin:32px auto;padding:0 5%;font:16px/1.65 system-ui;color:#17364a;background:#f6f8fb}
 article{padding:18px 0;border-top:1px solid #c4d5df;overflow-wrap:anywhere}h2{font-size:1.1em;margin:4px 0}a{color:#00647a}small{color:#496480}
 input{padding:8px;font:inherit}summary{cursor:pointer}</style><a href="index.html">论文速递</a><h1>短波与电离层数据目录</h1>
-<p>DataCite 检索至 DATE。日期以数据发布为准，收录时间另列。开放状态依据 Zenodo 的访问标记和文件清单，使用前请核查原始许可。</p>
-<input type="search" aria-label="搜索数据" placeholder="关键词、专题或 DOI"> <label><input type="checkbox">仅看已核实开放</label><p id="count"></p>
+<p>DataCite 检索至 DATE。日期以数据发布为准，收录时间另列。Zenodo 核对开放标记与文件清单，ScienceDB 读取原站访问条件。使用前请核查原始许可。</p>
+<input type="search" aria-label="搜索数据" placeholder="关键词、专题或 DOI"> <label><input type="checkbox">仅看开放记录</label><p id="count"></p>
 CARDS<script>
 const [q,only]=document.querySelectorAll('input');
 function filter(){let n=0;for(const a of document.querySelectorAll('article')){
