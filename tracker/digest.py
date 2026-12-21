@@ -117,8 +117,26 @@ def archive(now, end, cache=None, daily=False):
     save(INDEX, dict(start=START, through=end, initial_through=index.get("initial_through", end),
                      generated=now.isoformat(), last_query_start=start, records_scanned=count,
                      papers=len(rows), months=sorted(groups), topics={k: sum(k in r["topics"] for r in rows) for k in TOPICS},
-                     last_delivery=index.get("last_delivery")))
+                     reported_datasets=index.get("reported_datasets", []), last_delivery=index.get("last_delivery")))
     print("Archived", len(rows), "pending", len(pending), "through", end)
+
+
+def dataset_updates(index, now):
+    since = (now - timedelta(days=7)).date().isoformat()
+    prior = set(index.get("reported_datasets", []))
+    selected = []
+    for row in load(ROOT / "feeds/datasets.json", {}).get("items", []):
+        key = row["doi"] + "/" + row["observed"] + "/" + row["event"]
+        if row["access"] != "open" or row["observed"] < since or key in prior:
+            continue
+        if row["event"] == "历史收录":
+            continue
+        if row["event"] in ("首次收录", "确认开放") and not since <= row["issued"] <= now.date().isoformat():
+            continue
+        selected.append((key, row))
+        if len(selected) == 4:
+            break
+    return selected
 
 
 def deliver():
@@ -140,12 +158,18 @@ def deliver():
     for r in rows:
         content.append("\n".join([r["grade"] + " · " + " / ".join(r["labels"]), r["title"],
             r["authors"], r.get("note") or r["abstract"], r["url"], *r["resources"]]))
+    index = load(INDEX, {})
+    updates = dataset_updates(index, datetime.now(timezone.utc))
+    if updates:
+        content.append("开放数据动态 · https://jedilafid.github.io/Arxiv-tracker/datasets.html")
+        for _, item in updates:
+            content.append("\n".join([item["event"] + " · " + item["issued"], item["title"], item["url"]]))
     message.set_content("\n\n".join(content))
     with smtplib.SMTP_SSL("smtp.163.com", 465, timeout=45, context=ssl.create_default_context()) as smtp:
         smtp.login(user, os.environ["SMTP_PASS"])
         if smtp.send_message(message):
             raise RuntimeError("Partial SMTP delivery")
-    index = load(INDEX, {})
+    index["reported_datasets"] = (index.get("reported_datasets", []) + [k for k, _ in updates])[-200:]
     index["last_delivery"] = dict(at=datetime.now(timezone.utc).isoformat(), ids=[r["id"] for r in rows])
     save(INDEX, index)
     save(PENDING, queue[1:])
