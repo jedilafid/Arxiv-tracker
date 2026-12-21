@@ -21,6 +21,10 @@ class ClassificationTests(unittest.TestCase):
         self.assertTrue({"polar_ionosphere", "ionosphere_prediction"}.issubset(topics))
         self.assertIn(grade, ("S", "A", "B"))
 
+    def test_other_disciplines(self):
+        for title in ["Teukolsky waveform", "Auroral lines in starburst galaxies", "Auroral ultracool dwarf"]:
+            self.assertEqual(classify(title, "", ["astro-ph.GA"]), ([], "B"))
+
     def test_general_time_series(self):
         topics, grade = classify(
             "Multivariate time series forecasting",
