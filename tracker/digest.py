@@ -55,7 +55,7 @@ def collect(start, end, cache):
         count += 1
         if row["updated"][:10] < START:
             continue
-        topics, grade = classify(row["title"], row["abstract"])
+        topics, grade = classify(row["title"], row["abstract"], row["categories"])
         if not topics:
             continue
         urls = re.findall(r"https?://(?:github\.com|gitlab\.com|zenodo\.org|huggingface\.co|doi\.org|figshare\.com)/[^\s<>\"']+",
