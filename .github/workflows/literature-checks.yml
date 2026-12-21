@@ -21,7 +21,19 @@ jobs:
           path: metadata
           github-token: ${{ github.token }}
           run-id: 50819066883
-      - run: python -m tracker.digest initial --cache metadata --end 2026-12-21
+      - name: Regenerate the research archive
+        run: |
+          python - <<'PY'
+          from tracker import digest
+          from datetime import datetime, timezone
+          import pathlib
+          digest.INDEX = pathlib.Path('data/research-index.json')
+          digest.archive(datetime.now(timezone.utc), '2026-12-21', 'metadata')
+          digest.INDEX.replace('data/index.json')
+          for p in pathlib.Path('data/papers').glob('*.jsonl'):
+              if p.stem not in digest.load(pathlib.Path('data/index.json'), {})['months']:
+                  p.write_text('')
+          PY
       - name: Validate archive
         run: |
           python - <<'PY'
