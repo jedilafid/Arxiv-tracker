@@ -12,13 +12,13 @@ TOPICS = {
 }
 
 
-def classify(title, abstract):
+def classify(title, abstract, categories=()):
     t = title.lower()
     s = t + " " + abstract.lower()
     def has(pattern):
         return bool(re.search(pattern, s))
-    ion = has(r"ionosph|fof2|hmf2|total electron content|ionosonde|equatorial plasma bubble")
-    hf = has(r"sky[ -]?wave|over[ -]the[ -]horizon radar|\bothr\b|maximum usable frequenc|\bhf (?:radio|propagation|communication|radar|channel|link)|shortwave radio|high.frequency radio")
+    ion = has(r"\bionosph|\bfof2\b|\bhmf2\b|total electron content|ionosonde|ionogram|equatorial plasma bubble")
+    hf = has(r"\bsky[ -]?waves?\b|over[ -]the[ -]horizon radar|\bothr\b|maximum usable frequenc|\bhf (?:radio|propagation|communication|radar|channel|link)|shortwave radio|high.frequency radio (?:communication|propagation|link|channel)")
     hf |= ion and has(r"\bhf\b|\bmuf\b|ray.tracing|magnetoionic|radio propagation|appleton.hartree")
     mimo = hf and has(r"\bmimo\b|multiple.input multiple.output|antenna array|spatial correlation|multipath|delay.doppler|polarimetric")
     polar = has(r"auroral |polar cap (?:potential|patch|absorption)|magnetosphere.ionosphere|magnetospheric convection|energetic particle precipitation|field.aligned current")
@@ -29,13 +29,20 @@ def classify(title, abstract):
     pred = has(r"time.series forecast|spatio.temporal (?:predict|forecast)|personalized federated learning|multi.source data fusion")
     if has(r"martian|venusian|jovian|saturnian|exoplanet") and not has(r"earth.s ionosphere"):
         ion = hf = mimo = polar = False
+    earth = has(r"\bearth.s ionosphere|geomagnetic storm|\bgnss\b|ionogram|ionosonde|ionospheric (?:irregularit|disturbance|response|forecast|prediction)|space weather")
+    if any(c.startswith("astro-ph") for c in categories) and not earth and "physics.space-ph" not in categories:
+        ion = hf = mimo = polar = False
+    if has(r"auroral (?:line|transition)|ultracool dwarf|planetary exploration|early career profession|jupiter icy|radio telescope|moon radio interferometer|black hole|ionosphere (?:data ?set|benchmark)|optical digits") and not earth:
+        ion = hf = mimo = polar = False
+    if ion and not (earth or has(r"ionospheric|ionosphere.electrodynamics|total electron content|fof2|hmf2|ionosonde|magnetosphere|ionosphere model|\btec\b") or "ionosph" in t):
+        ion = False
     flags = (hf, mimo, polar, ion, sci, pred)
     topics = [k for k, flag in zip(TOPICS, flags) if flag]
     if hf or (ion and (polar or has(r"predict|forecast|assimilati|fof2|hmf2"))):
         grade = "S"
     elif ion or polar or (sci and has(r"wave propagation|inverse problem|electromagnet|operator learning")):
         grade = "A"
-    elif pred and re.search(r"time.series forecast|spatio.temporal|personalized federated|multi.source", t):
+    elif pred and re.search(r"spatio.temporal|personalized federated|multi.source|probabilistic|zero.shot|few.shot|non.stationary|irregular|uncertainty|sparse observation", t):
         grade = "A"
     else:
         grade = "B"
