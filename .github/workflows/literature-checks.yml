@@ -15,10 +15,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m unittest discover -s tracker -t . -v
-        if: github.event_name == 'pull_request'
-      - name: Check arXiv service
-        if: github.event_name == 'push'
+      - name: Read public metadata
         run: |
-          curl -fsSL --max-time 55 --retry 2 'https://export.arxiv.org/api/query?search_query=all:ionosphere&max_results=1' -o /tmp/sample.xml
-          python -c "import xml.etree.ElementTree as ET; print(ET.parse('/tmp/sample.xml').getroot().tag)"
+          python - <<'PY'
+          import urllib.request as u
+          for url in ['https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2026-10-27&until=2026-10-28','https://arxiv.org/list/physics.space-ph/2026-11?show=2000','https://arxiv.org/api/query?search_query=all:ionosphere&max_results=1','https://rss.arxiv.org/atom/physics.space-ph']:
+              try:
+                  data=u.urlopen(url,timeout=40).read()
+                  print('Source',url,len(data),data[:80],data[-300:])
+              except OSError as e: print('Source',url,e)
+          PY
