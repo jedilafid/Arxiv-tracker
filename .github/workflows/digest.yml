@@ -1,167 +1,91 @@
 name: arxiv-digest
-
 on:
-  # 手动触发：增加一个“是否发送邮件”的输入开关（默认 false）
+  schedule:
+    - cron: '7 0 * * *'
   workflow_dispatch:
     inputs:
-      send_email:
-        description: "Send email for manual run?"
-        required: false
-        default: "true"
+      mode:
         type: choice
-        options: ["false", "true"]
-
-  # 定时触发：每天 19:00 UTC = 北京时间次日 03:00
-  schedule:
-    - cron: "0 19 * * *"
-
+        description: Run mode
+        options: [archive, send_pending, daily]
+        default: archive
+  push:
+    branches: [main]
+    paths: ['.github/workflows/digest.yml', 'tracker/digest.py']
+permissions:
+  contents: read
 concurrency:
   group: arxiv-digest
-  cancel-in-progress: true      # 避免同一时间并发跑两次（防重复邮件）
-
+  cancel-in-progress: false
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  archive:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
     permissions:
-      contents: write           # 允许提交 docs
-    env:
-      TZ: Asia/Shanghai         # 站点/邮件时间戳按北京时间显示
-
+      contents: write
+      pages: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
-          cache: "pip"          # [新增] 启用 pip 缓存，加速依赖安装
-      
-      - name: Install system dependencies for Cairo
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libcairo2 \
-            libcairo2-dev \
-            python3-cairo \
-            libpango1.0-dev \
-            libgdk-pixbuf2.0-dev \
-            libffi-dev \
-            libjpeg-turbo8-dev \
-            libpng-dev \
-            libfreetype6-dev \
-            pkg-config
-
-            
-      # [新增] 预装构建工具，避免在构建 pycairo 时临时下载安装
-      - name: Prep build tools
-        run: |
-          python -m pip install --upgrade pip setuptools wheel
-          python -m pip install "meson>=1.4" "ninja>=1.11"
-      
-      - name: Install deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Compute Pages URL
-        id: site
-        run: |
-          REPO="${GITHUB_REPOSITORY}"    # owner/repo
-          OWNER="${REPO%%/*}"
-          NAME="${REPO#*/}"
-          echo "url=https://${OWNER}.github.io/${NAME}/" >> $GITHUB_OUTPUT
-
-      # 一次性检查邮箱变量注入是否OK
-      - name: Show email env (masked)
+          python-version: '3.11'
+      - run: python -m unittest discover -s tracker -t . -v
+      - name: Collect and publish records
+        if: inputs.mode != 'send_pending'
+        env:
+          OPENAI_COMPAT_API_KEY: ${{ secrets.OPENAI_COMPAT_API_KEY || vars.OPENAI_COMPAT_API_KEY }}
+        run: python -m tracker.digest daily
+      - uses: stefanzweifel/git-auto-commit-action@v5
+        if: inputs.mode != 'send_pending'
+        with:
+          commit_message: Update research archive and delivery queue
+          file_pattern: data docs
+      - name: Request a Pages build
+        if: inputs.mode != 'send_pending'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+  delivery:
+    needs: archive
+    if: github.event_name == 'schedule' || inputs.mode == 'daily' || inputs.mode == 'send_pending'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Send one pending digest
         env:
           EMAIL_TO: ${{ secrets.EMAIL_TO || vars.EMAIL_TO }}
           EMAIL_SENDER: ${{ secrets.EMAIL_SENDER || vars.EMAIL_SENDER }}
           SMTP_USER: ${{ secrets.SMTP_USER || vars.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
-        run: |
-          python - <<'PY'
-          import os, re
-          def mask(s):
-              if not s: return ""
-              s = str(s)
-              return re.sub(r'(^.).*(@.*$)', r'\1***\2', s) if "@" in s else s[:1] + "***"
-          tos = [x.strip() for x in re.split(r'[;,]', os.getenv('EMAIL_TO','')) if x.strip()]
-          print("EMAIL_TO     :", [mask(x) for x in tos])
-          print("EMAIL_SENDER :", mask(os.getenv('EMAIL_SENDER','')))
-          print("SMTP_USER    :", mask(os.getenv('SMTP_USER','')))
-          print("HAS_SMTP_PASS:", bool(os.getenv('SMTP_PASS')))
-          PY
-
-      #  检查 LLM 相关环境变量是否已注入（只显示 SET/MISSING）
-      - name: Show LLM env (masked)
-        env:
-          OPENAI_COMPAT_API_KEY: ${{ secrets.OPENAI_COMPAT_API_KEY || vars.OPENAI_COMPAT_API_KEY }}
-          DS_API_KEY:            ${{ secrets.DS_API_KEY            || vars.DS_API_KEY }}
-        run: |
-          python - <<'PY'
-          import os
-          def flag(k): print(f"{k}: {'SET' if os.getenv(k) else 'MISSING'}")
-          flag("OPENAI_COMPAT_API_KEY")
-          flag("DS_API_KEY")
-          PY
-
-      - name: Who am I (for diagnostics)
-        run: |
-          echo "run_id=${{ github.run_id }} run_attempt=${{ github.run_attempt }} event=${{ github.event_name }} input.send_email=${{ inputs.send_email }}"
-
-      - name: Run tracker & generate site (schedule-only email unless forced)
-        env:
-          # LLM（DeepSeek / OpenAI 兼容实现）
-          OPENAI_COMPAT_API_KEY: ${{ secrets.OPENAI_COMPAT_API_KEY || vars.OPENAI_COMPAT_API_KEY }}
-          DS_API_KEY:            ${{ secrets.DS_API_KEY            || vars.DS_API_KEY }}
-
-          # 邮件地址/用户名：优先 Secrets，若无回退 Variables
-          EMAIL_TO:     ${{ secrets.EMAIL_TO     || vars.EMAIL_TO }}
-          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER || vars.EMAIL_SENDER }}
-          SMTP_USER:    ${{ secrets.SMTP_USER    || vars.SMTP_USER }}
-          SMTP_PASS:    ${{ secrets.SMTP_PASS }}
-
-          # 提升 arXiv API 抗抖参数
-          ARXIV_MAX_ATTEMPTS: "6"
-          ARXIV_PAUSE: "1.5"
-        run: |
-          set -e
-          EVENT="${{ github.event_name }}"
-          ATTEMPT="${{ github.run_attempt }}"
-          SEND="${{ inputs.send_email || 'false' }}"
-          EXTRA=""
-
-          # 规则：
-          # 1) 定时触发 且 attempt==1 → 发送
-          # 2) 手动触发 且 send_email==true → 发送
-          # 3) 其他情况 → 不发送
-          if { [ "$EVENT" = "schedule" ] && [ "$ATTEMPT" = "1" ]; } || \
-             { [ "$EVENT" = "workflow_dispatch" ] && [ "$SEND" = "true" ]; }; then
-            EXTRA=""
-          else
-            EXTRA="--no-email"
-          fi
-
-          echo "event=$EVENT attempt=$ATTEMPT manual.send_email=$SEND EXTRA=$EXTRA"
-          python -m arxiv_tracker.cli run \
-            --config config.yaml \
-            --site-dir docs \
-            --site-url "${{ steps.site.outputs.url }}" \
-            $EXTRA \
-            --verbose
-
-      - name: Commit changes to docs & state
-        uses: stefanzweifel/git-auto-commit-action@v5
+        run: python -m tracker.digest deliver
+      - uses: stefanzweifel/git-auto-commit-action@v5
         with:
-          commit_message: "chore: update digest, site & dedup state"
-          file_pattern: |
-            docs/**
-            outputs/**
-            .state/**
-
-
-
-# 之后到仓库 Settings → Pages：
-#   - Source 选 “Deploy from a branch”
-#   - Branch 选 main / docs
+          commit_message: Record digest delivery
+          file_pattern: data
+  alert:
+    needs: [archive, delivery]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const repo = context.repo
+            const {data} = await github.rest.actions.listWorkflowRuns({...repo, workflow_id:'digest.yml', event:'schedule', status:'completed', per_page:2})
+            const prior = data.workflow_runs.filter(x=>x.id!==context.runId)
+            if(prior[0]?.conclusion !== 'failure') return
+            const title = 'arXiv 文献速递连续运行失败'
+            const issues = await github.rest.issues.listForRepo({...repo,state:'open',creator:'github-actions[bot]'})
+            if(!issues.data.some(x=>x.title===title))
+              await github.rest.issues.create({...repo,title, body:'请检查[运行日志]('+context.serverUrl+'/'+repo.owner+'/'+repo.repo+'/actions/runs/'+context.runId+')。'})
