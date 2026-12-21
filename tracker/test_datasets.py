@@ -38,6 +38,16 @@ class CatalogTests(TestCase):
         newer = refresh(after, [row], "2026-12-14", lambda r, t: None)
         self.assertEqual(newer["items"][0]["observed"], "2026-12-13")
 
+    def test_sciencedb_release(self):
+        from .datasets import science_access, changes
+        doi = "10.57760/sciencedb.example"
+        html = '<script type="application/ld+json">{"identifier":"https://doi.org/10.57760/sciencedb.example","conditionsOfAccess":"EMBARGO"}</script>'
+        before = dict(doi=doi, access=science_access(doi, html), version="1")
+        after = dict(before, access=science_access(doi, html.replace("EMBARGO", "PUBLIC")))
+        self.assertEqual(changes(before, after, False), "转为开放")
+        with self.assertRaises(ValueError):
+            science_access(doi + "2", html)
+
     def test_mail_only_once(self):
         row = dict(doi="10.5281/zenodo.1", access="open", issued="2026-12-12", observed="2026-12-13", event="首次收录")
         now = datetime(2026, 12, 14, tzinfo=timezone.utc)
