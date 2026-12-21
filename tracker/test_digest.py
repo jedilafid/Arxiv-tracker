@@ -22,7 +22,7 @@ class ArchiveTests(TestCase):
 
     def row(self, day):
         return dict(id=f"2612.000{day}", title="HF skywave MIMO", abstract="HF communication",
-                    authors="A", published=f"2026-12-{day}T01:00:00Z", comments="", version=1,
+                    authors="A", categories=["eess.SP"], published=f"2026-12-{day}T01:00:00Z", comments="", version=1,
                     updated=f"2026-12-{day}T01:00:00Z", url="https://arxiv.org/abs/2612.00001")
 
     def run_archive(self, day, daily):
