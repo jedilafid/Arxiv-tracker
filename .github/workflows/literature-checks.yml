@@ -2,6 +2,7 @@ name: Literature checks
 on:
   push:
     branches: [literature-tracking-20261221]
+    paths: ['.github/workflows/literature-checks.yml']
   pull_request:
     paths: ['tracker/**', '.github/workflows/*.yml']
 permissions:
@@ -14,4 +15,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m unittest discover -v
+      - run: python -m unittest discover -s tracker -t . -v
+        if: github.event_name == 'pull_request'
+      - name: Check arXiv service
+        if: github.event_name == 'push'
+        run: |
+          curl -fsSL --max-time 55 --retry 2 'https://export.arxiv.org/api/query?search_query=all:ionosphere&max_results=1' -o /tmp/sample.xml
+          python -c "import xml.etree.ElementTree as ET; print(ET.parse('/tmp/sample.xml').getroot().tag)"
