@@ -1,21 +1,43 @@
-name: Literature checks
+name: Prepare archive
 on:
   push:
     branches: [literature-tracking-20261221]
     paths: ['.github/workflows/literature-checks.yml']
 permissions:
-  contents: read
+  contents: write
+  actions: read
 jobs:
-  test:
+  prepare:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m tracker.harvest 2026-10-27 2026-12-21 metadata
-      - uses: actions/upload-artifact@v4
+      - run: python -m unittest discover -s tracker -t . -v
+      - uses: actions/download-artifact@v4
         with:
           name: arxiv-metadata
-          path: metadata/
-          retention-days: 2
+          path: metadata
+          github-token: ${{ github.token }}
+          run-id: 50819066883
+      - run: python -m tracker.digest initial --cache metadata --end 2026-12-21
+      - name: Validate archive
+        run: |
+          python - <<'PY'
+          import json, pathlib, collections
+          root = pathlib.Path('data')
+          idx=json.loads((root/'index.json').read_text())
+          rows=json.loads(pathlib.Path('docs/catalog.json').read_text())
+          assert len(rows)==idx['papers']==len({r['id'] for r in rows})
+          assert not (root/'pending.json').exists()
+          assert all(idx['topics'].values())
+          assert len(list(pathlib.Path('docs/archive').glob('*.html'))) >= 469
+          print('Records',idx,collections.Counter(r['grade'] for r in rows))
+          for r in json.loads((root/'feeds/recommended.json').read_text()):
+              print('Recommended',r['grade'],r['title'][:96])
+          PY
+      - uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: Archive arXiv research records from October 27 through December 21
+          file_pattern: data docs
