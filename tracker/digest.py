@@ -127,7 +127,7 @@ def dataset_updates(index, now):
     selected = []
     for row in load(ROOT / "feeds/datasets.json", {}).get("items", []):
         key = row["doi"] + "/" + row["observed"] + "/" + row["event"]
-        if row["access"] != "open" or row["observed"] < since or key in prior:
+        if row["access"] not in ("open", "public") or row["observed"] < since or key in prior:
             continue
         if row["event"] == "历史收录":
             continue
