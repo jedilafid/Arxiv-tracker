@@ -62,6 +62,16 @@ class ArchiveTests(TestCase):
             d.archive(self.now, "2026-12-21", daily=True)
         self.assertEqual(d.load(d.INDEX, {})["through"], "2026-12-19")
 
+    def test_empty_weekend_requeries_before_commit(self):
+        self.run_archive(19, False)
+        with patch.object(d, "harvest", side_effect=[[], [self.row(20)]]) as call:
+            d.archive(self.now, "2026-12-21", daily=True)
+            self.assertLess(call.call_args_list[1].args[0], call.call_args_list[0].args[0])
+        self.assertEqual(d.load(d.INDEX, {})["papers"], 2)
+        with patch.object(d, "harvest", return_value=[]), self.assertRaises(RuntimeError):
+            d.archive(self.now, "2026-12-22", daily=True)
+        self.assertEqual(d.load(d.INDEX, {})["through"], "2026-12-21")
+
     def test_llm_failure_preserves_abstract(self):
         row = dict(self.row(20), labels=["HF"])
         with patch.dict(os.environ, {"OPENAI_COMPAT_API_KEY": "unit-test"}), patch.object(d, "urlopen", side_effect=OSError):
