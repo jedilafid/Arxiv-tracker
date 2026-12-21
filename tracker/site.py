@@ -16,7 +16,7 @@ small,summary{color:#496480}summary,button{cursor:pointer}article{overflow-wrap:
 <input id="query" type="search" placeholder="查找题名、作者或编号" aria-label="搜索">
 <select id="topic" aria-label="专题"><option value="">全部专题</option>OPTIONS</select>
 <select id="grade" aria-label="等级"><option value="">全部等级</option><option>S</option><option>A</option><option>B</option></select>
-<p><a href="history.html">历史日报</a> · <a href="https://github.com/jedilafid/Arxiv-tracker/tree/main/data">下载研究数据</a></p></header>
+<p><a href="datasets.html">数据资源</a> · <a href="history.html">历史日报</a> · <a href="https://github.com/jedilafid/Arxiv-tracker/tree/main/data">下载研究数据</a></p></header>
 <p id="status" aria-live="polite">正在载入论文…</p><main></main><button hidden>显示更多</button>
 <script>
 const el=s=>document.querySelector(s), add=(p,t,s)=>{let n=document.createElement(t);n.textContent=s;p.append(n);return n};
