@@ -77,8 +77,11 @@ def archive(now, end, cache=None, daily=False):
     if daily and end < index["through"]:
         raise ValueError("Cannot move the archive date backwards")
     count, incoming = collect(start, end, cache)
-    if not count and (not daily or (date.fromisoformat(end) - date.fromisoformat(start)).days > 4):
-        raise RuntimeError("Empty multi-day metadata response")
+    if daily and not count:
+        start = max(START, (date.fromisoformat(start) - timedelta(days=4)).isoformat())
+        count, incoming = collect(start, end, cache)
+        if not count:
+            raise RuntimeError("No metadata after extending the search interval")
     if not daily and not incoming:
         raise RuntimeError("Empty initial archive")
     previous = []
