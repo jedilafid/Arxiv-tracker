@@ -3,8 +3,6 @@ on:
   push:
     branches: [literature-tracking-20261221]
     paths: ['.github/workflows/literature-checks.yml']
-  pull_request:
-    paths: ['tracker/**', '.github/workflows/*.yml']
 permissions:
   contents: read
 jobs:
@@ -15,13 +13,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Read public metadata
-        run: |
-          python - <<'PY'
-          import urllib.request as u
-          for url in ['https://oaipmh.arxiv.org/oai?verb=ListRecords&metadataPrefix=arXiv&from=2026-10-27&until=2026-10-28','https://arxiv.org/list/physics.space-ph/2026-11?show=2000','https://arxiv.org/api/query?search_query=all:ionosphere&max_results=1','https://rss.arxiv.org/atom/physics.space-ph']:
-              try:
-                  data=u.urlopen(url,timeout=40).read()
-                  print('Source',url,len(data),data[:80],data[-300:])
-              except OSError as e: print('Source',url,e)
-          PY
+      - run: python -m tracker.harvest 2026-10-27 2026-12-21 metadata
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arxiv-metadata
+          path: metadata/
+          retention-days: 2
