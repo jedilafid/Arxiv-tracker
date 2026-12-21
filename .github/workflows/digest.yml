@@ -11,7 +11,7 @@ on:
         default: archive
   push:
     branches: [main]
-    paths: ['.github/workflows/digest.yml', 'tracker/digest.py']
+    paths: ['.github/workflows/digest.yml', 'tracker/digest.py', 'tracker/datasets.py']
 permissions:
   contents: read
 concurrency:
@@ -31,6 +31,15 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m unittest discover -s tracker -t . -v
+      - name: Discover research datasets
+        id: datasets
+        if: inputs.mode != 'send_pending'
+        continue-on-error: true
+        timeout-minutes: 12
+        run: python -m tracker.datasets
+      - name: Report catalog status
+        if: steps.datasets.outcome == 'failure'
+        run: echo "::warning::Research dataset discovery failed. Check the last successful catalog date."
       - name: Collect and publish records
         if: inputs.mode != 'send_pending'
         env:
