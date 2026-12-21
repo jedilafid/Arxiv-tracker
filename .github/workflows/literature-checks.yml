@@ -43,7 +43,9 @@ jobs:
           rows=json.loads(pathlib.Path('docs/catalog.json').read_text())
           assert len(rows)==idx['papers']==len({r['id'] for r in rows})
           assert not (root/'pending.json').exists()
-          assert all(idx['topics'].values())
+          assert len(idx['topics']) == 6 and idx['topics']['hf_propagation'] >= 1
+          for key, count in idx['topics'].items():
+              assert len(json.loads((root/'topics'/(key+'.json')).read_text())) == count
           assert len(list(pathlib.Path('docs/archive').glob('*.html'))) >= 469
           print('Records',idx,collections.Counter(r['grade'] for r in rows))
           for r in json.loads((root/'feeds/recommended.json').read_text()):
