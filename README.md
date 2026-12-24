@@ -19,9 +19,11 @@
 
 ## 运行与维护
 
-每日定时任务先保存数据库和待发邮件，再发送最早的一期待发内容。手动运行时，`archive` 仅更新归档和待发队列，`send_pending` 补发一期，`daily` 执行检索和发送。历史初始化只归档。若 SMTP 已接收邮件而发送状态未成功保存，请先核对收件情况再补发。连续两次定时失败时，工作流在仓库创建提醒议题。
+邮件为可选功能。未配置完整时，每日检索和网站归档照常运行，已有待发邮件保留，暂停新增邮件。填写配置后，定时任务每次发送最早的一期。手动运行时，`archive` 仅归档并在启用邮件时更新队列，`send_pending` 补发一期，`daily` 执行检索和发送。代码推送仅预览发送状态。若 SMTP 已接收邮件而发送状态未保存，请先核对收件情况再补发。
 
-在 GitHub Actions 中配置 SMTP_USER、EMAIL_SENDER、EMAIL_TO 和 SMTP_PASS，授权码仅放入 Secrets。使用 163 邮箱 SSL 465 端口。可选的 OPENAI_COMPAT_API_KEY 用于 SiliconFlow 中文摘要。未配置或调用失败时保留英文原文摘要。网站内容和文献文件为公开数据。
+连续两次定时失败时，工作流会在 Actions 运行摘要中提供日志链接并标注警告。若仓库已启用 Issues，还会在没有同名未关闭提醒时创建一条议题。
+
+在 GitHub Actions 中配置 EMAIL_TO、SMTP_PASS 以及 SMTP_USER 或 EMAIL_SENDER。发件人和登录账号相同时只需填写其中一个，授权码仅放入 Secrets。使用 163 邮箱 SSL 465 端口。可选的 OPENAI_COMPAT_API_KEY 用于 SiliconFlow 中文摘要。未配置或调用失败时保留英文原文摘要。网站内容和文献文件为公开数据。
 
 本地运行测试使用 `python -m unittest discover -s tracker -t . -v`。执行 `python -m tracker.digest daily` 更新本地归档。独立命令行工具 `arxiv_tracker` 使用 [config.yaml](config.yaml)，定时任务使用 [tracker](tracker/)。
 
