@@ -96,7 +96,7 @@ def archive(now, end, cache=None, daily=False):
                                and r["published"][:10] > index["initial_through"]])
         for r in new_issue:
             annotate(r)
-        if new_issue:
+        if new_issue and os.getenv("MAIL_ENABLED", "true").lower() == "true":
             pending.append(new_issue)
             save(PENDING, pending)
     groups = {}
@@ -139,17 +139,30 @@ def dataset_updates(index, now):
     return selected
 
 
-def deliver():
+def mail_settings():
+    sender = os.getenv("EMAIL_SENDER", "").strip()
+    user = os.getenv("SMTP_USER", "").strip() or sender
+    raw = os.getenv("EMAIL_TO", "").replace(";", ",")
+    recipients = [addr.strip() for _, addr in getaddresses([raw]) if addr.strip()]
+    if not recipients or not user or not os.getenv("SMTP_PASS", "").strip():
+        return None
+    return user, sender or user, recipients
+
+
+def deliver(dry_run=False):
     queue = load(PENDING, [])
+    settings = mail_settings()
+    if not settings:
+        print(f"Email disabled: SMTP settings incomplete. Preserved {len(queue)} pending issues.")
+        return
+    if dry_run:
+        print(f"Email configured. Delivery preview only: {len(queue)} pending issues.")
+        return
     if not queue:
         print("No pending recommendations")
         return
     rows = queue[0]
-    user = os.environ.get("SMTP_USER") or os.environ["EMAIL_SENDER"]
-    sender = os.environ.get("EMAIL_SENDER") or user
-    recipients = [addr for _, addr in getaddresses([os.environ["EMAIL_TO"].replace(";", ",")]) if addr]
-    if not recipients or not user or not os.getenv("SMTP_PASS"):
-        raise RuntimeError("Incomplete SMTP configuration")
+    user, sender, recipients = settings
     message = EmailMessage()
     message["From"] = sender
     message["To"] = ", ".join(recipients)
@@ -177,12 +190,18 @@ def deliver():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["initial", "daily", "deliver"])
+    parser.add_argument("mode", choices=["initial", "daily", "deliver", "mail-status", "preview"])
     parser.add_argument("--cache")
     parser.add_argument("--end", type=date.fromisoformat)
     args = parser.parse_args()
-    if args.mode == "deliver":
-        deliver()
+    if args.mode == "mail-status":
+        enabled = mail_settings() is not None
+        print("Mail enabled" if enabled else "Mail disabled: archive only")
+        if os.getenv("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
+                print(f"enabled={str(enabled).lower()}", file=output)
+    elif args.mode in ("deliver", "preview"):
+        deliver(dry_run=args.mode == "preview")
     else:
         now = datetime.now(timezone.utc)
         archive(now, (args.end or now.date()).isoformat(), args.cache, args.mode == "daily")
