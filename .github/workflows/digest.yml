@@ -31,6 +31,14 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m unittest discover -s tracker -t . -v
+      - name: Check optional email configuration
+        id: mail
+        env:
+          EMAIL_TO: ${{ secrets.EMAIL_TO || vars.EMAIL_TO }}
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER || vars.EMAIL_SENDER }}
+          SMTP_USER: ${{ secrets.SMTP_USER || vars.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+        run: python -m tracker.digest mail-status
       - name: Discover research datasets
         id: datasets
         if: inputs.mode != 'send_pending'
@@ -43,6 +51,7 @@ jobs:
       - name: Collect and publish records
         if: inputs.mode != 'send_pending'
         env:
+          MAIL_ENABLED: ${{ steps.mail.outputs.enabled }}
           OPENAI_COMPAT_API_KEY: ${{ secrets.OPENAI_COMPAT_API_KEY || vars.OPENAI_COMPAT_API_KEY }}
         run: python -m tracker.digest daily
       - uses: stefanzweifel/git-auto-commit-action@v5
@@ -57,7 +66,7 @@ jobs:
         run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
   delivery:
     needs: archive
-    if: github.event_name == 'schedule' || inputs.mode == 'daily' || inputs.mode == 'send_pending'
+    if: github.event_name == 'schedule' || github.event_name == 'push' || inputs.mode == 'daily' || inputs.mode == 'send_pending'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -68,14 +77,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Send one pending digest
+      - name: Check pending mail or deliver one digest
         env:
           EMAIL_TO: ${{ secrets.EMAIL_TO || vars.EMAIL_TO }}
           EMAIL_SENDER: ${{ secrets.EMAIL_SENDER || vars.EMAIL_SENDER }}
           SMTP_USER: ${{ secrets.SMTP_USER || vars.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
-        run: python -m tracker.digest deliver
+        run: python -m tracker.digest ${{ github.event_name == 'push' && 'preview' || 'deliver' }}
       - uses: stefanzweifel/git-auto-commit-action@v5
+        if: github.event_name != 'push'
         with:
           commit_message: Record digest delivery
           file_pattern: data
@@ -88,13 +98,28 @@ jobs:
       issues: write
     steps:
       - uses: actions/github-script@v7
+        continue-on-error: true
         with:
           script: |
             const repo = context.repo
-            const {data} = await github.rest.actions.listWorkflowRuns({...repo, workflow_id:'digest.yml', event:'schedule', status:'completed', per_page:2})
-            const prior = data.workflow_runs.filter(x=>x.id!==context.runId)
-            if(prior[0]?.conclusion !== 'failure') return
+            const url = context.serverUrl + '/' + repo.owner + '/' + repo.repo + '/actions/runs/' + context.runId
             const title = 'arXiv 文献速递连续运行失败'
-            const issues = await github.rest.issues.listForRepo({...repo,state:'open',creator:'github-actions[bot]'})
-            if(!issues.data.some(x=>x.title===title))
-              await github.rest.issues.create({...repo,title, body:'请检查[运行日志]('+context.serverUrl+'/'+repo.owner+'/'+repo.repo+'/actions/runs/'+context.runId+')。'})
+            const body = '请检查[本次运行日志](' + url + ')。'
+            try {
+              const {data} = await github.rest.actions.listWorkflowRuns({
+                ...repo, workflow_id: 'digest.yml', event: 'schedule', status: 'completed', per_page: 3
+              })
+              const prior = data.workflow_runs.find(x => x.run_number < context.runNumber)
+              if (prior?.conclusion !== 'failure') return
+              core.warning(title + ' ' + url)
+              await core.summary.addHeading(title).addLink('查看运行日志', url).write()
+              if (context.payload.repository?.has_issues !== true) {
+                core.info('Issues disabled or unavailable. See the Actions summary.')
+                return
+              }
+              const issues = await github.rest.issues.listForRepo({...repo, state:'open', creator:'github-actions[bot]'})
+              if (!issues.data.some(x => x.title === title))
+                await github.rest.issues.create({...repo, title, body})
+            } catch (error) {
+              core.warning('无法完成故障提醒，请查看运行日志。' + url + ' HTTP ' + (error.status || 'unknown'))
+            }
